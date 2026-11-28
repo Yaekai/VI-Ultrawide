@@ -48,8 +48,12 @@ fn ui_cave(w: f64, h: f64) -> Vec<u8> {
     c.extend(a);
     c.extend(hex("7509c7048a"));
     c.extend(a2);
-    c.extend(hex("eb0e3d"));
+    // The height only where the width, 5 floats earlier in the matrix, is (now) the output's: Series S's pause map
+    // projects 5160x2160, and swapping just its height stretched the terrain K x downward.
+    c.extend(hex("eb183d"));
     c.extend(b);
+    c.extend(hex("7511817c8aec")); // jne next; cmp dword [rdx+rcx*4-0x14], a2
+    c.extend(a2);
     c.extend(hex("7507c7048a"));
     c.extend(b2);
     c.extend(hex("ffc183f978"));
@@ -169,7 +173,7 @@ fn pool_px(o: &Options) -> Option<u64> {
 
 /// Resolution and aspect: preset table, pool assert, UI composite projection, default viewport, in-game screen
 /// rectangle, camera aspect (3D and cutscenes), FOV aspect factor.
-fn resolution((rx, ry): (u32, u32), pool_px: Option<u64>, read: Read) -> Option<Vec<Patch>> {
+fn resolution((rx, ry): (u32, u32), (uw, uh): (u32, u32), pool_px: Option<u64>, read: Read) -> Option<Vec<Patch>> {
     let (w, h) = (rx as f64, ry as f64);
     let mut p: Vec<Patch> = Vec::new();
     for i in 0..5usize {
@@ -191,13 +195,13 @@ fn resolution((rx, ry): (u32, u32), pool_px: Option<u64>, read: Read) -> Option<
     // Render-target heap (index 2 of the per-console heap sizes at +0x6186250, Series X row +0x50: 2199 MB) is sized for
     // 4K output at 2/3; past that grow it with the pixel count (7680x4320: a 59 MB target failed in it, int3 at
     // +0x2219650; 3440x1440 rendered natively failed there too).
+    let heap = |row: usize| 0x6186250 + row + 8 + 2 * 8;
+    let x_cur = read(heap(0x50), 8)?;
+    let mut x_size = u64::from_le_bytes(x_cur[..].try_into().unwrap());
     if let Some(px) = pool_px {
-        let at = 0x6186250 + 0x50 + 8 + 2 * 8;
-        let cur = read(at, 8)?;
-        let size = u64::from_le_bytes(cur[..].try_into().unwrap());
         // Its allocator keeps the size in 32 bits (+0x554f6d3), so stay under 4 GB (8796 MB wrapped to 604 MB).
-        let grown = ((size * px / (3840 * 2160) + 0xfffff) & !0xfffff).min(0xfff0_0000);
-        p.push((at, cur, grown.to_le_bytes().to_vec()));
+        x_size = ((x_size * px / (3840 * 2160) + 0xfffff) & !0xfffff).min(0xfff0_0000);
+        p.push((heap(0x50), x_cur, x_size.to_le_bytes().to_vec()));
         // Even 4 GB is not enough for native 8K (VICTORY_RENDER_SCALE=1). The target allocator (+0x193e1df) can take
         // title memory directly (+0x5f3fcc0) and only falls back to that heap when the call fails; the game picks
         // that path per resource (flag 0x40, [rsi+0x45] bit 4) and frees by the heap bit it sets (+0x193e274), so
@@ -206,9 +210,33 @@ fn resolution((rx, ry): (u32, u32), pool_px: Option<u64>, read: Read) -> Option<
         p.push((0x193e202, hex("742c"), hex("9090")));
         // The second pool (in 64 KB pages) grows in memory_only: its page array has to move first.
     }
-    if pool > 0x4000000 {
-        let pool = pool.max(0x5200000).to_le_bytes();
-        p.push((0x247ad45, hex("b800002005b900000004"), [&[0xb8], &pool[..], &[0xb9], &pool[..]].concat()));
+    // Series S (row 0: 1277 MB) runs out at any custom output with the 4K-proportion UI (2560x1080: a 2 MB target, int3
+    // at +0x2219650); give it what Series X gets.
+    let s_cur = read(heap(0), 8)?;
+    if u64::from_le_bytes(s_cur[..].try_into().unwrap()) < x_size {
+        p.push((heap(0), s_cur, x_size.to_le_bytes().to_vec()));
+    }
+    // Its page pool too (+0x1d488ac `mov eax, 0x1290`: 297 MB; 2560x1080 needed 316 MB, int3 at +0x2473e88): Series X's
+    // count fits the stock page array. Past 4K memory_only rewrites the whole block for both consoles.
+    if pool_px.is_none() && read(0x1d488ac, 5) == Some(hex("b890120000")) {
+        p.push((0x1d488ac, hex("b890120000"), hex("b8602c0000")));
+    }
+    // Series S upscales with FSR4 (type 7, chosen at +0x7e93f0 when capability bit 0x40 is set), which only ships
+    // 1920x1080 tables: any other output logs "maxUpscaleSize must be 1920x1080" and divides by zero at +0x28f03e8.
+    // Take the title's own upscaler (type 6, what Series X uses) instead.
+    if (rx, ry) != (1920, 1080) {
+        p.push((0x7e9426, hex("0f45c1"), hex("909090")));
+    }
+    // UI_SIZE is the output size, except on Series S (flag +0xa9438f4) where +0x1de411f takes a fixed 3840x2160 and the
+    // HUD came out 1.5x at 2560x1080. Always take the output size (Series X's branch).
+    p.push((0x1de411f, hex("490f44c7490f44f6"), hex("4c89f8904c89f690")));
+    // Series S (eax) also keeps its UI plane's two buffers there (UI size; 5120x2160 at 2560x1080 failed in 82 MB).
+    // Targets are padded (a 3440x1440 one takes 3456x1536): 8 bytes/px ran out at 3440x1440, so 12.
+    let pool_s = (((rx as u64 * ry as u64 + uw as u64 * uh as u64) * 12 + 0x200000 + 0xffff) & !0xffff).max(0x5200000) as u32;
+    let pool_x = if pool > 0x4000000 { pool.max(0x5200000) } else { 0x4000000 };
+    if pool_s != 0x5200000 || pool_x != 0x4000000 {
+        let (s, x) = (pool_s.to_le_bytes(), pool_x.to_le_bytes());
+        p.push((0x247ad45, hex("b800002005b900000004"), [&[0xb8], &s[..], &[0xb9], &x[..]].concat()));
     }
     let cave = ui_cave(w, h);
     p.push((CAVE, vec![0xcc; cave.len()], cave));
@@ -222,8 +250,11 @@ fn resolution((rx, ry): (u32, u32), pool_px: Option<u64>, read: Read) -> Option<
     // Past 16:9 this writes a narrowed centered window (0x7659A3C/44) for the UI; always skip it (jbe -> jmp).
     p.push((0x32BE289, hex("762c"), hex("eb2c")));
     p.push((0x1F77FD7, rel(0xA9438D0, 0x1F77FDB).to_vec(), rel(0xA9438F0, 0x1F77FDB).to_vec()));
-    p.push((0x5EB2617, rel(0xA9438F0, 0x5EB261B).to_vec(), rel(0xA9438D0, 0x5EB261B).to_vec()));
-    p.push((0x5EB261E, rel(0xA9438EC, 0x5EB2622).to_vec(), rel(0xA9438CC, 0x5EB2622).to_vec()));
+    // Series S only (flag +0xa9438f4): the UI plane's target, sized from the 4K slot. The UI draws into it 1:1 at the
+    // UI size (output * K), so it gets that size; the output size here drew the HUD K times larger, minimap cut off.
+    let mov = |op: &str, v: u32| [hex(op), v.to_le_bytes().to_vec(), vec![0x90]].concat();
+    p.push((0x5EB2614, [hex("448b0d"), rel(0xA9438F0, 0x5EB261B).to_vec()].concat(), mov("41b9", uh)));
+    p.push((0x5EB261B, [hex("448b05"), rel(0xA9438EC, 0x5EB2622).to_vec()].concat(), mov("41b8", uw)));
     let tbl: Vec<f32> = read(ASPECT_TABLE, 32)?.chunks(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
     let aspect = (w / h) as f32;
     let mut tbl2 = tbl.clone();
@@ -433,6 +464,8 @@ fn hud_stubs(w: u32, h: u32, k: f64, at: usize) -> (Vec<u8>, Vec<Patch>) {
 // (map zoomed about the top-left, player at K x the centre). Fix: the camera window and the overlay movies get the
 // native size when they were handed the scaled UI size, and the cursor keeps its UI position in 16:9-stage px (+0x140
 // of the cursor, which the ring's UI binding reads) while every game reader of it gets camera (native) px.
+/// Set on Series S, where the UI (pause map included) is drawn into its own plane: UI-sized, scaled to the screen.
+const SERIES_S_UI: usize = 0xA9438F4;
 const MAP_CAM: (usize, &str) = (0xACA563, "c4e36921c310"); // vinsertps xmm0, xmm2, xmm3, 0x10: SetWindow (w, h)
 const MAP_OVERLAYS: (usize, &str) = (0x2A60E7D, "c4e34121f610"); // vinsertps xmm6, xmm7, xmm6, 0x10: overlay size
 const MAP_WINDOW: (usize, &str) = (0x1833EA0, "5657534883ec50"); // map window from the UI size (pause map) or constants
@@ -447,6 +480,17 @@ const CURSOR_READS: [(usize, &str, u8, bool); 5] = [
     (0x232415D, "c5fb10b140010000", 6, true),  // query 0x22da890
     (0x2324356, "c5fb108740010000", 0, false), // normaliser 0x2324330 (px / UI size)
 ];
+/// The renderer converts camera px to and from window units with the map window (renderer +0x19a44), which stays
+/// UI-sized, while its camera (+0x1a4e0, size at +0x1ac00) has the native size: locking stored the anchor at 1/K of the
+/// screen and every 2D/3D toggle while locked threw the view toward the top-left. These read the camera's size instead
+/// (the same as the window on Series S, where the camera keeps the UI size).
+const MAP_CAM_SIZE: [(usize, &str, &str); 5] = [
+    (0x2A7D60B, "c5fb10b1449a0100", "c5fb10b100ac0100"), // project 0x2a7d600: px / size
+    (0x2A7D664, "c5fb1081449a0100", "c5fb108100ac0100"), // unproject 0x2a7d660: units * size
+    (0x2A7D822, "c5f25e89449a0100", "c5f25e8900ac0100"), // pick 0x2a7d690, 2D branch: x / w
+    (0x2A7D82E, "c5ea5e91489a0100", "c5ea5e9104ac0100"), // ... y / h
+    (0x22C76D2, "488b80449a0100", "488b8000ac0100"),     // visible area 0x22c76a0: unprojects (0, 0) and (w, h)
+];
 
 fn pause_map(a: &mut Asm, p: &mut Vec<Patch>, (w, h): (u32, u32), (sw, sh): (u32, u32)) {
     let pair = |x: u32, y: u32| (x as f32).to_bits() as u64 | ((y as f32).to_bits() as u64) << 32;
@@ -456,25 +500,31 @@ fn pause_map(a: &mut Asm, p: &mut Vec<Patch>, (w, h): (u32, u32), (sw, sh): (u32
         j.resize(bytes.len() / 2, 0x90);
         p.push((site, hex(bytes), j));
     };
-    // The original vinsertps, then xmm0 / xmm6 low pair (sw, sh) -> (w, h). Flags, rax, rcx kept.
-    for (site, x) in [(MAP_CAM, 0), (MAP_OVERLAYS, 6)] {
+    // The original vinsertps, then xmm0 / xmm6 low pair (sw, sh) -> (w, h). Flags, rax, rcx kept. Not on Series S:
+    // there the whole map is drawn into the UI plane (UI-sized, scaled down with it), so it keeps the UI size.
+    for (site, x, skip) in [(MAP_CAM, 0, "cam_skip"), (MAP_OVERLAYS, 6, "ovl_skip")] {
         hook(a, site);
-        a.b(site.1).b("9c5051").b(if x == 0 { "c4e1f97ec0" } else { "c4e1f97ef0" }) // pushfq; push rax; push rcx; vmovq rax, xmm
+        a.b(site.1).b("9c5051").cmp0(SERIES_S_UI).j("0f85", skip).b(if x == 0 { "c4e1f97ec0" } else { "c4e1f97ef0" }) // pushfq; push rax; push rcx; vmovq rax, xmm
             .b("48b9").c.extend(pair(sw, sh).to_le_bytes());
         a.b("4839c8").b("7510").b("48b8").c.extend(pair(w, h).to_le_bytes()); // cmp rax, rcx; jne +16; mov rax, (w, h)
-        a.b(if x == 0 { "c4e3f922c000" } else { "c4e3c922f000" }).b("59589d").b("e9").to(site.0 + site.1.len() / 2);
+        a.b(if x == 0 { "c4e3f922c000" } else { "c4e3c922f000" }).l(skip).b("59589d").b("e9").to(site.0 + site.1.len() / 2);
     }
-    // Store: UI px -> 16:9-stage px. Map renderer and readers: stage px -> camera px.
+    // Store: UI px -> 16:9-stage px (3840x2160, shown at scale s and offset o). Map renderer and readers: stage px -> camera px.
     hook(a, CURSOR_X);
-    a.b("c5fa100b").j("c5f25c0d", "map_ox").b("488db740010000").b("e9").to(CURSOR_X.0 + 11);
+    a.b("c5fa100b").j("c5f25c0d", "map_ox").j("c5f2590d", "map_is").b("488db740010000").b("e9").to(CURSOR_X.0 + 11);
     hook(a, CURSOR_Y);
-    a.b("c5fa104b04").j("c5f25c0d", "map_oy").b("e9").to(CURSOR_Y.0 + 5);
+    a.b("c5fa104b04").j("c5f25c0d", "map_oy").j("c5f2590d", "map_is").b("e9").to(CURSOR_Y.0 + 5);
     hook(a, CURSOR_DRAW);
-    a.b("c5fb1006").j("c5f85805", "map_o").j("c5f85905", "map_f").b("488d542440c5f82902").b("e9").to(CURSOR_DRAW.0 + 13);
-    for (site, bytes, x, cam) in CURSOR_READS {
+    // Camera px = stage px + offset, times native/UI except on Series S (map in the UI plane: camera px = UI px).
+    a.b("c5fb1006").j("c5f85905", "map_s").j("c5f85805", "map_o").b("9c").cmp0(SERIES_S_UI).j("0f85", "draw_s").j("c5f85905", "map_f")
+        .l("draw_s").b("9d").b("488d542440c5f82902").b("e9").to(CURSOR_DRAW.0 + 13);
+    const READ_S: [&str; 5] = ["rd_s0", "rd_s1", "rd_s2", "rd_s3", "rd_s4"];
+    for (i, (site, bytes, x, cam)) in CURSOR_READS.into_iter().enumerate() {
         hook(a, (site, bytes));
-        a.b(bytes).j(if x == 0 { "c5f85805" } else { "c5c85835" }, "map_o");
-        if cam { a.j(if x == 0 { "c5f85905" } else { "c5c85935" }, "map_f"); }
+        a.b(bytes).j(if x == 0 { "c5f85905" } else { "c5c85935" }, "map_s").j(if x == 0 { "c5f85805" } else { "c5c85835" }, "map_o");
+        if cam {
+            a.b("9c").cmp0(SERIES_S_UI).j("0f85", READ_S[i]).j(if x == 0 { "c5f85905" } else { "c5c85935" }, "map_f").l(READ_S[i]).b("9d");
+        }
         a.b("e9").to(site + 8);
     }
     // The overlay movies are created UI-sized before the map gets its window and the size setter above runs only on a
@@ -482,6 +532,7 @@ fn pause_map(a: &mut Asm, p: &mut Vec<Patch>, (w, h): (u32, u32), (sw, sh): (u32
     // (map+0x198f0 +0x38 / +0x90) still at that size get the native one and their viewport re-applied (+0xcc |= 0x40).
     hook(a, MAP_WINDOW);
     a.b("53").b("4889cb").b("4883ec20").j("e8", "mw_orig") // push rbx; mov rbx, rcx; sub rsp, 0x20; call original
+        .cmp0(SERIES_S_UI).j("0f85", "mw_done") // Series S: overlays stay UI-sized (see above)
         .b("4c8b93349a0100").b("49bb").c.extend(pair(sw, sh).to_le_bytes()); // mov r10, [rbx+0x19a34]; mov r11, (sw, sh)
     a.b("4d39da").j("0f85", "mw_done"); // cmp r10, r11; jne done
     for (off, next) in [("28990100", "mw_n1"), ("80990100", "mw_done")] {
@@ -492,6 +543,7 @@ fn pause_map(a: &mut Asm, p: &mut Vec<Patch>, (w, h): (u32, u32), (sw, sh): (u32
     }
     a.l("mw_done").b("4883c4205bc3") // add rsp, 0x20; pop rbx; ret
         .l("mw_orig").b(MAP_WINDOW.1).b("e9").to(MAP_WINDOW.0 + MAP_WINDOW.1.len() / 2);
+    p.extend(MAP_CAM_SIZE.iter().map(|&(at, old, new)| (at, hex(old), hex(new))));
     let (ox, oy) = (((sw as f64 - sh as f64 * 16.0 / 9.0) / 2.0).max(0.0), ((sh as f64 - sw as f64 * 9.0 / 16.0) / 2.0).max(0.0));
     a.c.resize((a.c.len() + 15) & !15, 0xcc);
     a.l("map_o").l("map_ox").c.extend(f32b(ox));
@@ -499,6 +551,11 @@ fn pause_map(a: &mut Asm, p: &mut Vec<Patch>, (w, h): (u32, u32), (sw, sh): (u32
     a.c.extend([0; 8]);
     a.l("map_f");
     for v in [w as f64 / sw as f64, h as f64 / sh as f64, 1.0, 1.0] { a.c.extend(f32b(v)); }
+    // Below 16:9 (or a UI under 2160 high) the stage is shown smaller than 3840x2160: the cursor ring sat at s x its spot.
+    let s = (sw as f64).min(sh as f64 * 16.0 / 9.0) / 3840.0;
+    a.l("map_s");
+    for v in [s, s, 1.0, 1.0] { a.c.extend(f32b(v)); }
+    a.l("map_is").c.extend(f32b(1.0 / s));
 }
 
 /// Fresh executable memory within rel32 reach above the game image.
@@ -531,24 +588,75 @@ fn full_render_scale(read: Read) -> Option<Vec<Patch>> {
     if cur == one { Some(vec![]) } else { (cur == two_thirds).then(|| vec![(AT, two_thirds, one)]) }
 }
 
-/// The edits the options ask for; None when an expected byte differs or `read` cannot read there yet.
-pub fn patch_list(o: &Options, read: Read) -> Option<Vec<Patch>> {
+/// The edits the options ask for. Err: not yet (`read` cannot read there yet, or expected bytes differ), with the
+/// offsets of the differing bytes.
+pub fn patch_list(o: &Options, read: Read) -> Result<Vec<Patch>, Vec<usize>> {
     let mut p = Vec::new();
     if let Some(res) = o.res {
-        p.extend(resolution(res, pool_px(o), read)?);
+        let ui = hud_k(o).map_or(res, |k| ((res.0 as f64 * k).round() as u32, (res.1 as f64 * k).round() as u32));
+        p.extend(resolution(res, ui, pool_px(o), read).ok_or_else(Vec::new)?);
     }
     if let Some(scale) = o.fov {
-        p.extend(fov(scale, read)?);
+        p.extend(fov(scale, read).ok_or_else(Vec::new)?);
     }
     if o.disable_fsr {
-        p.extend(full_render_scale(read)?);
+        p.extend(full_render_scale(read).ok_or_else(|| vec![0x28f1e78])?);
     }
-    for (at, old, _) in &p {
-        if read(*at, old.len())? != *old {
-            return None;
-        }
+    let bad = differing(&p, read);
+    if bad.is_empty() { Ok(p) } else { Err(bad) }
+}
+
+/// Offsets of the patches whose expected bytes are not there.
+fn differing(p: &[Patch], read: Read) -> Vec<usize> {
+    p.iter().filter(|(at, old, _)| read(*at, old.len()).as_ref() != Some(old)).map(|x| x.0).collect()
+}
+
+fn offsets(v: &[usize]) -> String {
+    let mut s = v.iter().take(8).map(|a| format!("{a:#x}")).collect::<Vec<_>>().join(", ");
+    if v.len() > 8 { s += &format!(" and {} more", v.len() - 8) }
+    s
+}
+
+// ---- game version ----
+/// Game builds the offsets here are for: (PE TimeDateStamp, SizeOfImage) of the mapped game image, version.
+const BUILDS: [(u32, u32, &str); 1] = [(0x6AF783D4, 0xB06D000, "1.0.2.1")];
+/// The game image is far larger than anything else VIctory maps (victory.exe itself is about 17 MB).
+const GAME_MIN_SIZE: u32 = 0x4000000;
+
+/// (TimeDateStamp, SizeOfImage) from a mapped image's PE header.
+fn image_id(read: Read) -> Option<(u32, u32)> {
+    let u32_at = |rva: usize| read(rva, 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+    let pe = u32_at(0x3c)? as usize;
+    (read(pe, 4)? == b"PE\0\0").then_some(())?;
+    Some((u32_at(pe + 8)?, u32_at(pe + 0x50)?))
+}
+
+/// The version in the game folder's MicrosoftGame.Config (VICTORY_GAME_DIR, else victory.toml's game_dir).
+fn config_version() -> Option<String> {
+    let dir = std::env::var_os("VICTORY_GAME_DIR").map(PathBuf::from).or_else(|| Some(game_exe()?.parent()?.to_path_buf()))?;
+    identity_version(&std::fs::read_to_string(dir.join("MicrosoftGame.Config")).ok()?)
+}
+
+fn identity_version(t: &str) -> Option<String> {
+    let id = &t[t.find("<Identity")?..];
+    let v = &id[id.find("Version=\"")? + 9..];
+    Some(v[..v.find('"')?].to_string())
+}
+
+/// Logs the game version; false = leave the game alone (not a supported build and ignore_gamever off).
+fn version_ok(o: &Options, id: (u32, u32)) -> bool {
+    if let Some(b) = BUILDS.iter().find(|b| (b.0, b.1) == id) {
+        eprintln!("uw: game version {}", b.2);
+        return true;
     }
-    Some(p)
+    let supported = BUILDS.iter().map(|b| b.2).collect::<Vec<_>>().join(", ");
+    let v = format!("{} (build {:08x}-{:x})", config_version().as_deref().unwrap_or("unknown"), id.0, id.1);
+    if o.ignore_gamever {
+        eprintln!("uw: game version {v} is not supported (supported: {supported}); ignore_gamever = true, patching anyway");
+    } else {
+        eprintln!("uw: invalid game version {v}, supported versions are {supported}; no ultrawide patches (ignore_gamever = true patches anyway)");
+    }
+    o.ignore_gamever
 }
 
 /// True when the options ask for any patch at all.
@@ -598,6 +706,7 @@ pub fn memory_patcher(o: Options) {
     let start = std::time::Instant::now();
     let (mut hud_mem, mut hud_tried): (Option<(usize, usize)>, bool) = (None, false); // (image base, stub page)
     let (mut pages_mem, mut pages_tried): (Option<(usize, usize)>, bool) = (None, false); // (image base, page array)
+    let (mut game, mut bad): (Option<usize>, Vec<usize>) = (None, vec![]); // checked game image base, differing offsets
     while start.elapsed() < std::time::Duration::from_secs(180) {
         let mut addr = 0x10000usize;
         let mut m = Mbi { base: 0, alloc: 0, ap: 0, _p1: 0, size: 0, state: 0, protect: 0, ty: 0, _p2: 0 };
@@ -605,6 +714,11 @@ pub fn memory_patcher(o: Options) {
             if m.state == 0x1000 && m.base == m.alloc && m.size >= 0x1000 && unsafe { *(m.base as *const u16) } == 0x5a4d {
                 let base = m.base;
                 let read = |rva: usize, n: usize| -> Option<Vec<u8>> { readable(base + rva, n).then(|| unsafe { std::slice::from_raw_parts((base + rva) as *const u8, n) }.to_vec()) };
+                let Some(id) = image_id(&read).filter(|id| id.1 >= GAME_MIN_SIZE) else { addr = m.base + m.size.max(0x1000); continue };
+                if game != Some(base) {
+                    game = Some(base);
+                    if !version_ok(&o, id) { return }
+                }
                 if !hud_tried && hud_k(&o).is_some() && read(SETVP, 6) == Some(hex("56574883ec68")) {
                     hud_tried = true;
                     hud_mem = alloc_near(base, &read, HUD_MEM).map(|m| (base, m));
@@ -618,9 +732,13 @@ pub fn memory_patcher(o: Options) {
                 }
                 let pages_at = pages_mem.filter(|h| h.0 == base).map(|h| h.1 - base);
                 let extra = memory_only(&o, hud_at, pages_at);
-                let extra_ok = !extra.is_empty() && extra.iter().all(|(at, old, _)| read(*at, old.len()).as_ref() == Some(old));
-                let list = patch_list(&o, &read).map(|mut l| { if extra_ok { l.extend(extra) } l });
-                if let Some(list) = list {
+                let extra_bad = differing(&extra, &read);
+                let list = patch_list(&o, &read).map(|mut l| {
+                    if extra_bad.is_empty() { l.extend(extra) } else { eprintln!("uw: game code differs at {}; HUD scale, menu and page pool patches left out", offsets(&extra_bad)) }
+                    l
+                });
+                if let Err(b) = &list && !b.is_empty() { bad = b.clone() }
+                if let Ok(list) = list {
                     for (at, _, new) in &list {
                         let mut old = 0u32;
                         unsafe {
@@ -637,12 +755,30 @@ pub fn memory_patcher(o: Options) {
         }
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    eprintln!("uw: game image not found in memory; no ultrawide patches");
+    if bad.is_empty() {
+        eprintln!("uw: game image not found in memory; no ultrawide patches");
+    } else {
+        eprintln!("uw: game code differs at {}; no ultrawide patches", offsets(&bad));
+    }
 }
 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn game_version_is_read_from_the_header_and_the_config() {
+        let mut img = vec![0u8; 0x200];
+        img[0x3c] = 0x80;
+        img[0x80..0x84].copy_from_slice(b"PE\0\0");
+        img[0x88..0x8c].copy_from_slice(&0x6AF783D4u32.to_le_bytes());
+        img[0xd0..0xd4].copy_from_slice(&0xB06D000u32.to_le_bytes());
+        let read = |rva: usize, n: usize| img.get(rva..rva + n).map(|b| b.to_vec());
+        assert_eq!(super::image_id(&read), Some((super::BUILDS[0].0, super::BUILDS[0].1)));
+        let cfg = r#"<Game><Identity Name="x" Publisher="CN=y" Version="1.0.2.1" /><ExecutableList Version="9"/>"#;
+        assert_eq!(super::identity_version(cfg).as_deref(), Some("1.0.2.1"));
+        assert_eq!(super::offsets(&(1..=10).collect::<Vec<_>>()), "0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7, 0x8 and 2 more");
+    }
+
     #[test]
     fn pools_grow_only_past_what_was_verified() {
         let o = |res, hud_scale, disable_fsr| crate::options::Options { res: Some(res), hud_scale, disable_fsr, ..Default::default() };
@@ -675,9 +811,10 @@ mod tests {
         let at = 0xB100000;
         let (c, p) = super::hud_stubs(3440, 1440, 1.5, at);
         std::fs::write(std::env::temp_dir().join("hud_stubs.bin"), &c).unwrap();
-        assert_eq!(p.len(), 78);
+        assert_eq!(p.len(), 78 + super::MAP_CAM_SIZE.len());
         assert_eq!(&c[0x20..0x28], &[0x28, 0x14, 0, 0, 0x70, 0x08, 0, 0]); // 5160 x 2160
-        assert!(p.iter().all(|(a, old, new)| old.len() == new.len() && new[0] == 0xe9 && (*a < at)));
+        let cam = |a: &usize| super::MAP_CAM_SIZE.iter().any(|m| m.0 == *a); // displacement edits, not hooks
+        assert!(p.iter().all(|(a, old, new)| old.len() == new.len() && *a < at && (cam(a) || new[0] == 0xe9)));
     }
 }
 

@@ -8,7 +8,7 @@ const HEADER: &str = "// GTA VI ultrawide options for VIctory. Edit, save, then 
 ";
 
 /// (first key, text): one block per option, so an older file can be topped up with the ones it lacks.
-const BLOCKS: [(&str, &str); 6] = [
+const BLOCKS: [(&str, &str); 7] = [
     ("auto_res", "
 // Automatic resolution: true = while res_x and res_y below are empty, use the monitor's own resolution (the HUD
 // and menus scale to it). false or empty = off (the game keeps its own resolution).
@@ -37,6 +37,11 @@ hud_scale =
 // Render at full resolution: true = turn off the game's built-in upscaling (it renders at 2/3 of the resolution and
 // upscales), sharper but heavier on the GPU. false or empty = off (the game's default).
 disable_fsr = false
+"),
+    ("ignore_gamever", "
+// Patch any game version: true = also patch a game version this mod was not made for (it still checks every byte it
+// changes and patches nothing if they differ). false or empty = only supported versions are patched.
+ignore_gamever = false
 "),
 ];
 
@@ -88,6 +93,7 @@ pub struct Options {
     pub fov: Option<f64>,
     pub hud_scale: Option<f64>,
     pub disable_fsr: bool,
+    pub ignore_gamever: bool,
     pub borderless: Borderless,
 }
 
@@ -158,8 +164,8 @@ fn parse(text: &str) -> Options {
     // below 0.8 menu panels shrink but their text doesn't (pause labels get cut off)
     let hud_scale = number(text, "hud_scale", 0.8, 2.0);
     let on = |k: &str| value(text, k).is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on"));
-    let (auto_res, disable_fsr) = (on("auto_res"), on("disable_fsr"));
-    Options { res, auto_res, fov, hud_scale, disable_fsr, borderless }
+    let (auto_res, disable_fsr, ignore_gamever) = (on("auto_res"), on("disable_fsr"), on("ignore_gamever"));
+    Options { res, auto_res, fov, hud_scale, disable_fsr, ignore_gamever, borderless }
 }
 
 #[cfg(test)]
@@ -172,6 +178,7 @@ mod tests {
         assert!(o.auto_res && o.res.is_none() && o.fov.is_none() && o.borderless == Borderless::Off && !o.disable_fsr);
         assert!(parse("disable_fsr = true\n").disable_fsr && !parse("disable_fsr =\n").disable_fsr);
         assert!(!parse("auto_res =\n").auto_res && !parse("auto_res = false\n").auto_res);
+        assert!(!o.ignore_gamever && parse("ignore_gamever = true\n").ignore_gamever);
     }
 
     #[test]

@@ -113,6 +113,7 @@ To uninstall, delete `dxgi.dll` and `uw-options.ini`.
 | `fov_scale` | 0.5 - 2 | camera FOV multiplier |
 | `hud_scale` | 0.8 - 2 | HUD and menu size: empty or `1` = 4K proportions, `0.8` = 20% smaller, `2` = twice as large |
 | `disable_fsr` | `true` / `false` | `true` turns off the game's built-in upscaling (it renders at 2/3 of the resolution and upscales): sharper, heavier on the GPU |
+| `ignore_gamever` | `true` / `false` (default) | `true` also patches a game version the mod was not made for (every changed byte is still checked first; nothing is patched if they differ) |
 
 Old ini files gain the new options automatically on the next start; your values are kept.
 
@@ -122,7 +123,7 @@ Old ini files gain the new options automatically on the next start; your values 
 - On screens wider than 16:9, some title cards are stretched horizontally (chapter titles, "Just Like Paradise") and the intro cutscene is stretched.
 - The intro cutscene can jitter on some forks (seen on the 7900XTX fork).
 - At 7680x1080, a lighting seam shows near the right edge in some outdoor cutscenes.
-- Works only on GTA VI v1.0.2.1.
+- Works only on GTA VI v1.0.2.1. On any other version the mod logs `uw: invalid game version ...` and leaves the game alone (see `ignore_gamever`).
 
 ## To-Do
 
