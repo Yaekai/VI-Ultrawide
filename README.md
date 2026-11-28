@@ -119,7 +119,8 @@ Old ini files gain the new options automatically on the next start; your values 
 
 ## Known issues
 
-- **Pause-menu map**: below 2160p, the map's cursor circle and icons are drawn offset towards the bottom right and don't follow the map when you pan it. A fix is in progress.
+- On 4:3, the controller labels on Settings > Control Scheme overlap the list on the left.
+- On 4:3, the first tile on the pause menu's Progress tab is cut off at the left edge.
 - On screens wider than 16:9, some title cards are stretched horizontally (chapter titles, "Just Like Paradise") and the intro cutscene is stretched.
 - The intro cutscene can jitter on some forks (seen on the 7900XTX fork).
 - At 7680x1080, a lighting seam shows near the right edge in some outdoor cutscenes.
@@ -127,7 +128,7 @@ Old ini files gain the new options automatically on the next start; your values 
 
 ## To-Do
 
-- Fix the pause-menu map under UI scaling
+- Fix the 4:3 menu overlaps
 - Toggleable black bars
 - Fix the stretched title cards and intro cutscene on ultrawide
 - Test on more forks and on Windows
