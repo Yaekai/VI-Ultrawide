@@ -10,3 +10,6 @@ crate-type = ["cdylib"]
 opt-level = "s"
 panic = "abort"
 strip = true
+
+[features]
+sitex = []

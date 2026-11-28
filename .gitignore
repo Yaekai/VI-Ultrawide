@@ -1,5 +1,6 @@
 # Build output
 /target/
+/target-sitex/
 /release/
 
 # Local work, not part of the mod: research notes, screenshots, saves

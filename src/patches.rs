@@ -365,7 +365,14 @@ fn hud_stubs(w: u32, h: u32, k: f64, at: usize) -> (Vec<u8>, Vec<Patch>) {
     a.b("58c3").l("chk_y").b("58c3");
     // HUD_UPDATE entry: hud/minimap wrappers run the original with this thread's id in a free slot.
     let upd = "5657534883ec30";
-    a.l("upd").hud_hash(true, "upd_hud", "upd_orig")
+    // Pause map overlays (see pause_map) were given the native size before their movie existed: while the movie
+    // viewport (movie +0xa8, ints) is still the scaled size, flag the viewport for re-apply (+0xcc |= 0x40).
+    let (sw, sh) = (r(w as f64 * k), r(h as f64 * k));
+    a.l("upd").b("4c8b91a0000000").b("49bb").c.extend(((w as f32).to_bits() as u64 | ((h as f32).to_bits() as u64) << 32).to_le_bytes());
+    a.b("4d39da").j("0f85", "upd_hash") // mov r10, [rcx+0xa0]; mov r11, (w, h) floats; cmp; jne
+        .b("4c8b91c0000000").b("4d85d2").j("0f84", "upd_hash").b("49bb").c.extend((sw as u64 | (sh as u64) << 32).to_le_bytes());
+    a.b("4d399aa8000000").j("0f85", "upd_hash").b("8089cc00000040"); // cmp [movie+0xa8], (sw, sh) ints; jne; or byte [rcx+0xcc], 0x40
+    a.l("upd_hash").hud_hash(true, "upd_hud", "upd_orig")
         .l("upd_orig").b(upd).b("e9").to(HUD_UPDATE + upd.len() / 2)
         .l("upd_hud").b("534883ec20").b("65448b0c2548000000") // push rbx; sub rsp, 0x20; mov r9d, gs:[0x48]
         .b("488d1d").to(tids).b("4531db") // lea rbx, [tids]; xor r11d, r11d
@@ -376,7 +383,7 @@ fn hud_stubs(w: u32, h: u32, k: f64, at: usize) -> (Vec<u8>, Vec<Patch>) {
         .l("upd_s4").b("4883c4205bc3");
     let mut p: Vec<Patch> = vec![];
     // Each load: (flags kept) the scaled copy while the switch is 0 (or 2 on a hud/minimap update thread), else the real one.
-    for (site, bytes) in HUD_SITES {
+    for (idx, (site, bytes)) in HUD_SITES.into_iter().enumerate() {
         let ins = hex(bytes);
         let n = ins.len();
         let d = if n == 10 { 5 } else { n - 4 }; // vpinsrd carries an imm8 after the displacement
@@ -384,7 +391,10 @@ fn hud_stubs(w: u32, h: u32, k: f64, at: usize) -> (Vec<u8>, Vec<Patch>) {
         assert!(target == UI_SIZE || target == UI_SIZE + 4, "{site:#x}");
         let stub = at + a.c.len();
         // per-site labels: the three forward jumps are patched by hand below
-        a.b("9c").cmp0(off).b("0f84").d(0); // pushfq; cmp byte [off], 0; je scaled
+        a.b("9c"); // pushfq
+        // debug builds only (--features sitex): a set byte at +0x30 + index keeps this read native (notes/tools/sitex.py)
+        let j3 = cfg!(feature = "sitex").then(|| { a.cmp0(at + 0x30 + idx).b("0f85").d(0); a.c.len() });
+        a.cmp0(off).b("0f84").d(0); // cmp byte [off], 0; je scaled
         let j0 = a.c.len();
         a.b("803d").to_imm(off).b("02").b("0f85").d(0); // cmp byte [off], 2; jne native
         let j1 = a.c.len();
@@ -394,7 +404,7 @@ fn hud_stubs(w: u32, h: u32, k: f64, at: usize) -> (Vec<u8>, Vec<Patch>) {
         for (i, src) in [gs + target - UI_SIZE, target].into_iter().enumerate() {
             let here = a.c.len();
             let set = |a: &mut Asm, j: usize| a.c[j - 4..j].copy_from_slice(&((here - j) as u32).to_le_bytes());
-            if i == 0 { set(&mut a, j0); } else { set(&mut a, j1); set(&mut a, j2); }
+            if i == 0 { set(&mut a, j0); } else { set(&mut a, j1); set(&mut a, j2); if let Some(j3) = j3 { set(&mut a, j3); } }
             a.b("9d"); // popfq
             let s = a.c.len();
             a.c.extend(&ins);
@@ -407,6 +417,7 @@ fn hud_stubs(w: u32, h: u32, k: f64, at: usize) -> (Vec<u8>, Vec<Patch>) {
         j.resize(n, 0x90);
         p.push((site, ins, j));
     }
+    pause_map(&mut a, &mut p, (w, h), (r(w as f64 * k), r(h as f64 * k)));
     a.resolve();
     assert!(a.c.len() <= HUD_MEM);
     let mut j = vec![0xe9];
@@ -414,6 +425,80 @@ fn hud_stubs(w: u32, h: u32, k: f64, at: usize) -> (Vec<u8>, Vec<Patch>) {
     j.resize(upd.len() / 2, 0x90);
     p.push((HUD_UPDATE, hex(upd), j));
     (a.c.clone(), p)
+}
+
+// ---- pause map under the scaled UI ----
+// The map is a 3D view plus two overlay movies (blips, player, route), all sized from the UI size, while its cursor
+// ring lives in a 16:9 stage centred in the UI. With the scaled UI the camera drew a UI-sized window into the screen
+// (map zoomed about the top-left, player at K x the centre). Fix: the camera window and the overlay movies get the
+// native size when they were handed the scaled UI size, and the cursor keeps its UI position in 16:9-stage px (+0x140
+// of the cursor, which the ring's UI binding reads) while every game reader of it gets camera (native) px.
+const MAP_CAM: (usize, &str) = (0xACA563, "c4e36921c310"); // vinsertps xmm0, xmm2, xmm3, 0x10: SetWindow (w, h)
+const MAP_OVERLAYS: (usize, &str) = (0x2A60E7D, "c4e34121f610"); // vinsertps xmm6, xmm7, xmm6, 0x10: overlay size
+const MAP_WINDOW: (usize, &str) = (0x1833EA0, "5657534883ec50"); // map window from the UI size (pause map) or constants
+const CURSOR_X: (usize, &str) = (0x2324701, "c5fa100b488db740010000"); // vmovss xmm1, [rbx]; lea rsi, [rdi+0x140]
+const CURSOR_Y: (usize, &str) = (0x2324714, "c5fa104b04"); // vmovss xmm1, [rbx+4]
+const CURSOR_DRAW: (usize, &str) = (0x232474A, "c5fb1006488d542440c5f82902"); // px for the map renderer 0x2a7ebe0
+/// Loads of the cursor's +0x140 (site, bytes, xmm, camera px; false = UI px for the normaliser that divides by it).
+const CURSOR_READS: [(usize, &str, u8, bool); 5] = [
+    (0x2324F1D, "c5fb108740010000", 0, true),  // pick 0x2a7eb60
+    (0x2322FEC, "c5fb108640010000", 0, true),  // hover / blip hit 0x2324d50
+    (0x23240FA, "c5fb108740010000", 0, true),  // getter 0x23240d0 (marker placement)
+    (0x232415D, "c5fb10b140010000", 6, true),  // query 0x22da890
+    (0x2324356, "c5fb108740010000", 0, false), // normaliser 0x2324330 (px / UI size)
+];
+
+fn pause_map(a: &mut Asm, p: &mut Vec<Patch>, (w, h): (u32, u32), (sw, sh): (u32, u32)) {
+    let pair = |x: u32, y: u32| (x as f32).to_bits() as u64 | ((y as f32).to_bits() as u64) << 32;
+    let mut hook = |a: &mut Asm, (site, bytes): (usize, &str)| {
+        let mut j = vec![0xe9];
+        j.extend(rel(a.at + a.c.len(), site + 5));
+        j.resize(bytes.len() / 2, 0x90);
+        p.push((site, hex(bytes), j));
+    };
+    // The original vinsertps, then xmm0 / xmm6 low pair (sw, sh) -> (w, h). Flags, rax, rcx kept.
+    for (site, x) in [(MAP_CAM, 0), (MAP_OVERLAYS, 6)] {
+        hook(a, site);
+        a.b(site.1).b("9c5051").b(if x == 0 { "c4e1f97ec0" } else { "c4e1f97ef0" }) // pushfq; push rax; push rcx; vmovq rax, xmm
+            .b("48b9").c.extend(pair(sw, sh).to_le_bytes());
+        a.b("4839c8").b("7510").b("48b8").c.extend(pair(w, h).to_le_bytes()); // cmp rax, rcx; jne +16; mov rax, (w, h)
+        a.b(if x == 0 { "c4e3f922c000" } else { "c4e3c922f000" }).b("59589d").b("e9").to(site.0 + site.1.len() / 2);
+    }
+    // Store: UI px -> 16:9-stage px. Map renderer and readers: stage px -> camera px.
+    hook(a, CURSOR_X);
+    a.b("c5fa100b").j("c5f25c0d", "map_ox").b("488db740010000").b("e9").to(CURSOR_X.0 + 11);
+    hook(a, CURSOR_Y);
+    a.b("c5fa104b04").j("c5f25c0d", "map_oy").b("e9").to(CURSOR_Y.0 + 5);
+    hook(a, CURSOR_DRAW);
+    a.b("c5fb1006").j("c5f85805", "map_o").j("c5f85905", "map_f").b("488d542440c5f82902").b("e9").to(CURSOR_DRAW.0 + 13);
+    for (site, bytes, x, cam) in CURSOR_READS {
+        hook(a, (site, bytes));
+        a.b(bytes).j(if x == 0 { "c5f85805" } else { "c5c85835" }, "map_o");
+        if cam { a.j(if x == 0 { "c5f85905" } else { "c5c85935" }, "map_f"); }
+        a.b("e9").to(site + 8);
+    }
+    // The overlay movies are created UI-sized before the map gets its window and the size setter above runs only on a
+    // later resize: when MAP_WINDOW (rcx = map) leaves the map with the scaled UI size, its two overlay wrappers
+    // (map+0x198f0 +0x38 / +0x90) still at that size get the native one and their viewport re-applied (+0xcc |= 0x40).
+    hook(a, MAP_WINDOW);
+    a.b("53").b("4889cb").b("4883ec20").j("e8", "mw_orig") // push rbx; mov rbx, rcx; sub rsp, 0x20; call original
+        .b("4c8b93349a0100").b("49bb").c.extend(pair(sw, sh).to_le_bytes()); // mov r10, [rbx+0x19a34]; mov r11, (sw, sh)
+    a.b("4d39da").j("0f85", "mw_done"); // cmp r10, r11; jne done
+    for (off, next) in [("28990100", "mw_n1"), ("80990100", "mw_done")] {
+        a.b("488b8b").b(off).b("4885c9").j("0f84", next) // mov rcx, [rbx+0x198f0+0x38 / 0x90]; test rcx, rcx; jz
+            .b("4c3999a0000000").j("0f85", next).b("48ba").c.extend(pair(w, h).to_le_bytes()); // cmp [rcx+0xa0], r11; jne
+        a.b("488991a0000000").b("488991a8000000").b("8089cc00000040"); // mov [rcx+0xa0], rdx; mov [rcx+0xa8], rdx; or byte [rcx+0xcc], 0x40
+        if next == "mw_n1" { a.l("mw_n1"); }
+    }
+    a.l("mw_done").b("4883c4205bc3") // add rsp, 0x20; pop rbx; ret
+        .l("mw_orig").b(MAP_WINDOW.1).b("e9").to(MAP_WINDOW.0 + MAP_WINDOW.1.len() / 2);
+    let (ox, oy) = (((sw as f64 - sh as f64 * 16.0 / 9.0) / 2.0).max(0.0), ((sh as f64 - sw as f64 * 9.0 / 16.0) / 2.0).max(0.0));
+    a.c.resize((a.c.len() + 15) & !15, 0xcc);
+    a.l("map_o").l("map_ox").c.extend(f32b(ox));
+    a.l("map_oy").c.extend(f32b(oy));
+    a.c.extend([0; 8]);
+    a.l("map_f");
+    for v in [w as f64 / sw as f64, h as f64 / sh as f64, 1.0, 1.0] { a.c.extend(f32b(v)); }
 }
 
 /// Fresh executable memory within rel32 reach above the game image.
@@ -590,7 +675,7 @@ mod tests {
         let at = 0xB100000;
         let (c, p) = super::hud_stubs(3440, 1440, 1.5, at);
         std::fs::write(std::env::temp_dir().join("hud_stubs.bin"), &c).unwrap();
-        assert_eq!(p.len(), 67);
+        assert_eq!(p.len(), 78);
         assert_eq!(&c[0x20..0x28], &[0x28, 0x14, 0, 0, 0x70, 0x08, 0, 0]); // 5160 x 2160
         assert!(p.iter().all(|(a, old, new)| old.len() == new.len() && new[0] == 0xe9 && (*a < at)));
     }
