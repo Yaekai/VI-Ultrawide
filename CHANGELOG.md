@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.5
+
+### Fixed
+- On forks that take more than 3 minutes before loading the game (VIctory-xmem preparing its pipelines), the mod gave up and patched nothing. It now waits up to 30 minutes.
+- A hard dark band no longer covers the right side of very wide renders: the game's lighting stopped 4096 pixels from the left (5120x1440 and 7680x1080 with `disable_fsr = true`, or wider than 6144 with upscaling). The mod widens the game's lighting tiles, only for a render that wide; the area is now actually lit, which costs some GPU time.
+
 ## v0.1.4
 
 ### Fixed false virustotal detections

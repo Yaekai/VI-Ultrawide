@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use crate::options::Options;
 use crate::sys::*;
+use crate::tiles;
 
 pub type Patch = (usize, Vec<u8>, Vec<u8>);
 type Read<'a> = &'a dyn Fn(usize, usize) -> Option<Vec<u8>>;
@@ -134,7 +135,7 @@ fn menu_cave(w: u32, h: u32, state: usize) -> Vec<u8> {
     }
     c.extend(hex("56574883ec68e9")); // the replaced entry: push rsi; push rdi; sub rsp, 0x68
     c.extend(rel(SETVP + 6, MENU_CAVE + c.len() + 4));
-    assert!(c.len() <= 0x500, "past the end of the .text page tail");
+    assert!(c.len() <= DEVICE_SLOT - MENU_CAVE, "past the end of the .text page tail");
     c
 }
 
@@ -297,6 +298,18 @@ fn fit_cave() -> Vec<u8> {
     a.resolve();
     assert!(a.c.len() <= MENU_CAVE - FIT_CAVE);
     a.c
+}
+
+/// Lighting past 4096 render px (tiles.rs), only for a render that wide: the game's D3D12XboxCreateDevice thunk jumps
+/// through a slot holding the mod's function instead of its import.
+const DEVICE_THUNK: usize = 0x5F3FD80;
+const DEVICE_SLOT: usize = 0x5F40FF0; // zero-filled .text tail, after MENU_CAVE
+
+fn lighting(o: &Options, native: bool, hook: u64) -> Vec<Patch> {
+    let Some((rx, _)) = o.res else { return vec![] };
+    if (if native { rx } else { rx * 2 / 3 }) <= 4096 { return vec![] }
+    let jmp = |to: usize| [hex("ff25"), rel(to, DEVICE_THUNK + 6).to_vec()].concat();
+    vec![(DEVICE_SLOT, vec![0; 8], hook.to_le_bytes().to_vec()), (DEVICE_THUNK, jmp(tiles::CREATE_DEVICE_IAT), jmp(DEVICE_SLOT))]
 }
 
 /// Patches that only exist in memory: the menu cave lives in the zero-filled tail of the last .text page,
@@ -750,7 +763,8 @@ pub fn memory_patcher(o: Options) {
     let (mut hud_mem, mut hud_tried): (Option<(usize, usize)>, bool) = (None, false); // (image base, stub page)
     let (mut pages_mem, mut pages_tried): (Option<(usize, usize)>, bool) = (None, false); // (image base, page array)
     let (mut game, mut bad): (Option<usize>, Vec<usize>) = (None, vec![]); // checked game image base, differing offsets
-    while start.elapsed() < std::time::Duration::from_secs(180) {
+    // 30 min: a fork may prepare thousands of pipelines before it maps the game (VIctory-xmem: 8 min)
+    while start.elapsed() < std::time::Duration::from_secs(1800) {
         let mut addr = 0x10000usize;
         let mut m = Mbi { base: 0, alloc: 0, ap: 0, _p1: 0, size: 0, state: 0, protect: 0, ty: 0, _p2: 0 };
         while addr < 0x7fff_ffff_0000 && unsafe { VirtualQuery(addr as *const c_void, &mut m, size_of::<Mbi>()) } != 0 {
@@ -774,7 +788,10 @@ pub fn memory_patcher(o: Options) {
                     if pages_mem.is_none() { eprintln!("uw: no memory near the game for the page pool"); }
                 }
                 let pages_at = pages_mem.filter(|h| h.0 == base).map(|h| h.1 - base);
-                let extra = memory_only(&o, hud_at, pages_at);
+                // native: disable_fsr, or the game's render scale is 1.0 already (a fork's VICTORY_RENDER_SCALE=1)
+                let native = o.disable_fsr || full_render_scale(&read).is_some_and(|p| p.is_empty());
+                let mut extra = memory_only(&o, hud_at, pages_at);
+                extra.extend(lighting(&o, native, tiles::create_device as *const () as u64));
                 let extra_bad = differing(&extra, &read);
                 let list = patch_list(&o, &read).map(|mut l| {
                     if extra_bad.is_empty() { l.extend(extra) } else { eprintln!("uw: game code differs at {}; HUD scale, menu and page pool patches left out", offsets(&extra_bad)) }
@@ -782,6 +799,7 @@ pub fn memory_patcher(o: Options) {
                 });
                 if let Err(b) = &list && !b.is_empty() { bad = b.clone() }
                 if let Ok(list) = list {
+                    tiles::GAME.store(base, std::sync::atomic::Ordering::Relaxed);
                     for (at, _, new) in &list {
                         let mut old = 0u32;
                         unsafe {
@@ -849,6 +867,14 @@ mod tests {
         let c = super::menu_cave(3440, 1440, 0x1122334455667788);
         std::fs::write(std::env::temp_dir().join("menu_cave.bin"), &c).unwrap();
         assert_eq!(&c[c.len() - 11..c.len() - 5], &super::hex("56574883ec68")[..]);
+    }
+
+    #[test]
+    fn lighting_is_only_hooked_past_4096_render_px() {
+        let n = |w, native| super::lighting(&crate::options::Options { res: Some((w, 1440)), ..Default::default() }, native, 1).len();
+        assert_eq!((n(4096, true), n(4097, true), n(5120, false), n(6144, false), n(7680, false)), (0, 2, 0, 0, 2));
+        let p = super::lighting(&crate::options::Options { res: Some((5120, 1440)), ..Default::default() }, true, 1);
+        assert_eq!(p[1].1, super::hex("ff25923e8500"), "the thunk as the game has it");
     }
 
     #[test]

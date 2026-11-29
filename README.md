@@ -3,16 +3,19 @@
 A drop-in `dxgi.dll` that brings ultrawide and any-resolution support to GTA VI (v1.0.2.1), with a properly scaled HUD. It is made for [VIctory](https://github.com/Marvisak/VIctory) and its forks and changes nothing in VIctory itself.
 
 <p align="center">
-  <img src="docs/21x9-boat.jpg" width="100%" alt="21:9, 3440x1440, driving the boat">
-  <img src="docs/32x9-boat.jpg" width="100%" alt="32:9, 3840x1080, driving the boat">
+  <img src="docs/21x9-hud.jpg" width="100%" alt="21:9, 3440x1440, first person at the wheel with the HUD">
+  <img src="docs/32x9-hud.jpg" width="100%" alt="32:9, 5120x1440, first person at the wheel with the HUD">
   <br>
-  <sub>3440x1440 &amp; 3840x1080 respectively · 7900XTX, 9950X3D · run on <a href="https://git.disroot.org/bonaza/breakwater-victory-7900xtx">bonaza/breakwater-victory-7900xtx</a> · v0.1.2</sub>
+  <sub>3440x1440 (v0.1.4) &amp; 5120x1440 (v0.1.5) · 7900XTX, 9950X3D · run on <a href="https://git.disroot.org/bonaza/breakwater-victory-7900xtx">bonaza/breakwater-victory-7900xtx</a> · unreleased first-person mod, 1.5x FOV</sub>
 </p>
 
 <details>
 <summary><b>21:9 Previews</b></summary>
 <br>
 
+<p align="center">
+  <img src="docs/21x9-boat.jpg" width="100%" alt="21:9, 3440x1440, driving the boat">
+</p>
 <p align="center">
   <img src="docs/21x9-dpad.jpg" width="100%" alt="21:9 D-pad held">
 </p>
@@ -36,6 +39,9 @@ A drop-in `dxgi.dll` that brings ultrawide and any-resolution support to GTA VI 
 <summary><b>32:9 Previews</b></summary>
 <br>
 
+<p align="center">
+  <img src="docs/32x9-boat.jpg" width="100%" alt="32:9, 3840x1080, driving the boat">
+</p>
 <p align="center">
   <img src="docs/32x9-dpad.jpg" width="100%" alt="32:9 D-pad held">
 </p>
@@ -90,7 +96,8 @@ A drop-in `dxgi.dll` that brings ultrawide and any-resolution support to GTA VI 
 
 | Fork | Result | OS | Hardware |
 |---|---|---|---|
-| [bonaza/breakwater-victory-7900xtx](https://git.disroot.org/bonaza/breakwater-victory-7900xtx) | 3440x1440, 3840x1080, 5120x1440, 7680x1080, 7680x4320 | CachyOS | 7900XTX |
+| [bonaza/breakwater-victory-7900xtx](https://git.disroot.org/bonaza/breakwater-victory-7900xtx) | 3440x1440, 3840x1080, 5120x1440, 7680x1080, 7680x4320 | Arch | 7900XTX |
+| [lobomfz/VIctory-xmem](https://github.com/lobomfz/VIctory-xmem) | 3440x1440, 5120x1440 | Arch | 7900XTX |
 | [avatarmanz/VIctory-7900XTX](https://github.com/avatarmanz/VIctory-7900XTX) | 3440x1440 | CachyOS | 7900XTX |
 | [kroeeee-eeee/VIctory-Linux-Proton-Wine-7900XT-XTX](https://github.com/kroeeee-eeee/VIctory-Linux-Proton-Wine-7900XT-XTX) | 3440x1440 | CachyOS | 7900XTX |
 | [louketa/paulistalow](https://github.com/louketa/paulistalow) | 5120x1440 | Windows | RTX 5090 |
@@ -121,8 +128,8 @@ Old ini files gain the new options automatically on the next start; your values 
 
 - On screens wider than 16:9, some title cards are stretched horizontally (chapter titles, "Just Like Paradise") and the intro cutscene is stretched.
 - The intro cutscene can jitter on some forks (seen on the 7900XTX fork).
-- At 7680x1080, a lighting seam shows near the right edge in some outdoor cutscenes.
-- Works only on GTA VI v1.0.2.1. On any other version the mod logs `uw: invalid game version ...` and leaves the game alone (see `ignore_gamever`).
+- Rendering 7680x4320 natively (`disable_fsr = true`), the lighting below pixel row 4096 (the bottom 224 rows) is not covered by the wide-render lighting fix.
+- On my system (7900XTX with 24 GB VRAM, 32 GB RAM, Arch, breakwater), 7680x4320 native (`disable_fsr = true`) crashes while loading: the GPU runs out of video memory. v0.1.4 does the same.
 
 ## To-Do
 

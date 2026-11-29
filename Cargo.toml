@@ -1,10 +1,13 @@
 [package]
 name = "dxgi"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 
 [lib]
 crate-type = ["cdylib"]
+
+[dependencies]
+miniz_oxide = "0.8" # the title's shaders are zlib packed (tiles.rs)
 
 [profile.release]
 opt-level = "s"

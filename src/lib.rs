@@ -6,6 +6,7 @@ mod options;
 mod patches;
 mod proxy;
 mod sys;
+mod tiles;
 #[cfg(feature = "vpad")]
 mod vpad;
 mod window;
