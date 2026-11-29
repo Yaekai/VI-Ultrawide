@@ -26,7 +26,7 @@ END
     );
     let (src, obj) = (format!("{out}/version.rc"), format!("{out}/version.o"));
     fs::write(&src, rc).unwrap();
-    // windres ships with the mingw toolchain that links the dll; MSVC users just get no version info.
+    // Needs mingw's windres (its COFF object links with MSVC too); without it the dll just has no version info.
     match Command::new("x86_64-w64-mingw32-windres").args([&src, "-O", "coff", "-o", &obj]).status() {
         Ok(s) if s.success() => println!("cargo:rustc-cdylib-link-arg={obj}"),
         _ => println!("cargo:warning=windres not available: dll built without version info"),

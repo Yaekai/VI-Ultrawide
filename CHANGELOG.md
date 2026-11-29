@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.1.4
+
+### Fixed false virustotal detections
+- A missing version info resource and unused standard-library code caused Bkav Pro (W32.Malware);
+- Building the dll with the MinGW toolchain caused Google and Varist (W64/Kryptik.NZP.gen!Eldorado). It is built with the MSVC toolchain now.
+
+### Fixed
+- On-screen prompts (such as a door or TV prompt) are no longer cut off near the edges of the screen with `disable_fsr = true`.
+- On 4:3, the controller labels on Settings > Control Scheme no longer overlap the list, and the first tile on the pause menu's Progress tab is no longer cut off.
+
+### Changed
+- On screens narrower than 16:9 the UI is laid out at least 3840 wide, so it is a bit smaller than before (16:10 by 10%, 4:3 by 25%).
+
 ## v0.1.3
 
 ### Added
