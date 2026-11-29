@@ -6,6 +6,7 @@ mod options;
 mod patches;
 mod proxy;
 mod sys;
+#[cfg(feature = "vpad")]
 mod vpad;
 mod window;
 
@@ -20,6 +21,7 @@ fn set_env(k: &str, v: &str) {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DllMain(_h: *mut c_void, reason: u32, _r: *mut c_void) -> i32 {
     if reason == 1 {
+        #[cfg(feature = "vpad")]
         std::thread::spawn(vpad::install);
         patches::restore_exe();
         let o = options::options();

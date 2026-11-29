@@ -10,6 +10,10 @@ crate-type = ["cdylib"]
 opt-level = "s"
 panic = "abort"
 strip = true
+# Drops the unused parts of std (sockets, process spawning): with them linked in, antivirus heuristics flagged the dll.
+lto = true
+codegen-units = 1
 
 [features]
 sitex = []
+vpad = [] # test builds only: the stand-in pad (UW_VPAD)
