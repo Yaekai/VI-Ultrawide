@@ -119,6 +119,7 @@ Old ini files gain the new options automatically on the next start; your values 
 
 ## Known issues
 
+- On-screen prompts (such as a door or TV prompt) can get cut off, then disappear, as they get close to the edge of the screen.
 - On 4:3, the controller labels on Settings > Control Scheme overlap the list on the left.
 - On 4:3, the first tile on the pause menu's Progress tab is cut off at the left edge.
 - On screens wider than 16:9, some title cards are stretched horizontally (chapter titles, "Just Like Paradise") and the intro cutscene is stretched.
@@ -128,6 +129,7 @@ Old ini files gain the new options automatically on the next start; your values 
 
 ## To-Do
 
+- Fix the clipped on-screen prompts
 - Fix the 4:3 menu overlaps
 - Toggleable black bars
 - Fix the stretched title cards and intro cutscene on ultrawide

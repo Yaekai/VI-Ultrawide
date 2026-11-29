@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.1.3
+
+### Added
+- **Game version check**: on anything but GTA VI v1.0.2.1 the mod logs `uw: invalid game version ...` and leaves the game alone. `ignore_gamever = true` patches anyway (every changed byte is still checked first).
+
+### Fixed
+- **Pause-menu map under UI scaling**: the cursor circle, icons and player marker are where they belong, follow panning, and markers are placed under the cursor.
+- The map no longer jumps toward the top-left when switching 2D/3D while locked on the player.
+- The map cursor ring is no longer offset on 4:3 and 16:10.
+- Series S: the pause-menu map terrain is no longer stretched.
+- Series S: crash on boot at 3440x1440.
+
+### Known issues
+- On-screen prompts can get cut off, then disappear, as they get close to the edge of the screen.
+- On 4:3, the controller labels on Settings > Control Scheme overlap the list on the left.
+- On 4:3, the first tile on the pause menu's Progress tab is cut off at the left edge.
+- Some title cards and the intro cutscene are stretched on ultrawide.
+- At 7680x1080, a lighting seam shows near the right edge in some outdoor cutscenes.
+- GTA VI v1.0.2.1 only.
+
 ## v0.1.2
 
 ### Added
