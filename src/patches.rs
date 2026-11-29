@@ -449,6 +449,7 @@ fn hud_stubs(w: u32, h: u32, k: f64, at: usize) -> (Vec<u8>, Vec<Patch>) {
         p.push((site, ins, j));
     }
     pause_map(&mut a, &mut p, (w, h), (r(w as f64 * k), r(h as f64 * k)));
+    p.extend(HUD_DEPTH.map(|(at, old)| (at, hex(old), vec![0x90; 6])));
     a.resolve();
     assert!(a.c.len() <= HUD_MEM);
     let mut j = vec![0xe9];
@@ -480,6 +481,14 @@ const CURSOR_READS: [(usize, &str, u8, bool); 5] = [
     (0x232415D, "c5fb10b140010000", 6, true),  // query 0x22da890
     (0x2324356, "c5fb108740010000", 0, false), // normaliser 0x2324330 (px / UI size)
 ];
+// With the render size equal to the output size (disable_fsr) the game gives the HUD the render-sized 3D depth buffer,
+// which cut prompts and the rest of the scaled HUD off outside it. NOP the two `jne`s that choose it, so the game always
+// allocates its own HUD depth (at the UI size) and hands that out, as it already does with FSR on.
+const HUD_DEPTH: [(usize, &str); 2] = [
+    (0x31A7DC, "0f858e08b504"),  // getter: native size -> scene depth
+    (0x1EDBA18, "0f85d7130000"), // allocation: native size -> no HUD depth
+];
+
 /// The renderer converts camera px to and from window units with the map window (renderer +0x19a44), which stays
 /// UI-sized, while its camera (+0x1a4e0, size at +0x1ac00) has the native size: locking stored the anchor at 1/K of the
 /// screen and every 2D/3D toggle while locked threw the view toward the top-left. These read the camera's size instead
@@ -811,9 +820,9 @@ mod tests {
         let at = 0xB100000;
         let (c, p) = super::hud_stubs(3440, 1440, 1.5, at);
         std::fs::write(std::env::temp_dir().join("hud_stubs.bin"), &c).unwrap();
-        assert_eq!(p.len(), 78 + super::MAP_CAM_SIZE.len());
+        assert_eq!(p.len(), 78 + super::MAP_CAM_SIZE.len() + super::HUD_DEPTH.len());
         assert_eq!(&c[0x20..0x28], &[0x28, 0x14, 0, 0, 0x70, 0x08, 0, 0]); // 5160 x 2160
-        let cam = |a: &usize| super::MAP_CAM_SIZE.iter().any(|m| m.0 == *a); // displacement edits, not hooks
+        let cam = |a: &usize| super::MAP_CAM_SIZE.iter().any(|m| m.0 == *a) || super::HUD_DEPTH.iter().any(|d| d.0 == *a); // in-place edits, not hooks
         assert!(p.iter().all(|(a, old, new)| old.len() == new.len() && *a < at && (cam(a) || new[0] == 0xe9)));
     }
 }
