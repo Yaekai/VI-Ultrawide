@@ -275,6 +275,30 @@ fn resolution((rx, ry): (u32, u32), (uw, uh): (u32, u32), pool_px: Option<u64>, 
     Some(p)
 }
 
+/// "LOAD SAVED GAME?" and its like are full-screen 3840x2160 canvases set to stretch, so on a wider screen the text
+/// was drawn stretched. Where the layout fetches such a canvas's design size (+0x12a5002, rbx its owner, rdi the
+/// viewport size), first widen the design to the viewport's aspect: the stretch is then uniform and the band still
+/// spans the screen. Any other fit mode, design size, or a screen no wider than 16:9 is left as it was.
+const FIT_HOOK: usize = 0x12a5002;
+const FIT_CAVE: usize = 0x5F40A00; // zero-filled .text tail, before MENU_CAVE
+const DESIGN_GETTER: usize = 0x7bcd50;
+
+fn fit_cave() -> Vec<u8> {
+    let mut a = Asm { at: FIT_CAVE, c: vec![], labels: vec![], fix: vec![] };
+    a.b("488b83e8000000").b("4885c0").j("0f84", "out") // mov rax, [rbx+0xe8]; test rax, rax
+        .b("83781c01").j("0f85", "out") // cmp dword [rax+0x1c], 1: stretch
+        .b("80b95501000000").j("0f84", "out") // cmp byte [rcx+0x155], 0: has its own design size
+        .b("48b8").d(3840f32.to_bits()).d(2160f32.to_bits()) // mov rax, (3840.0, 2160.0)
+        .b("48398198000000").j("0f85", "out") // cmp [rcx+0x98], rax
+        .b("837f0400").j("0f84", "out") // cmp dword [rdi+4], 0
+        .b("c5fa10819c000000c5fa5907c5fa5e4704") // xmm0 = design.h * view.w / view.h
+        .b("c5fa5f8198000000c5fa118198000000") // design.w = max(xmm0, design.w)
+        .l("out").b("e9").to(DESIGN_GETTER);
+    a.resolve();
+    assert!(a.c.len() <= MENU_CAVE - FIT_CAVE);
+    a.c
+}
+
 /// Patches that only exist in memory: the menu cave lives in the zero-filled tail of the last .text page,
 /// which is not in the exe file, and points at a static of this dll. `hud_at`: RVA of HUD_MEM fresh bytes for
 /// the HUD stubs (None = no HUD scaling).
@@ -303,6 +327,10 @@ fn memory_only(o: &Options, hud_at: Option<usize>, pages_at: Option<usize>) -> V
             p.push((d, rel(0x75eaee0, d + 4).to_vec(), rel(at, d + 4).to_vec()));
         }
     }
+    let cave = fit_cave();
+    p.push((FIT_CAVE, vec![0; cave.len()], cave));
+    let call = |to: usize| [vec![0xe8], rel(to, FIT_HOOK + 5).to_vec()].concat();
+    p.push((FIT_HOOK, call(DESIGN_GETTER), call(FIT_CAVE)));
     let mut entry = None;
     if menu {
         let cave = menu_cave(rx, ry, MENU_STATE.as_ptr() as usize);
@@ -821,6 +849,18 @@ mod tests {
         let c = super::menu_cave(3440, 1440, 0x1122334455667788);
         std::fs::write(std::env::temp_dir().join("menu_cave.bin"), &c).unwrap();
         assert_eq!(&c[c.len() - 11..c.len() - 5], &super::hex("56574883ec68")[..]);
+    }
+
+    #[test]
+    fn fit_cave_hooks_the_design_getter() {
+        let c = super::fit_cave();
+        std::fs::write(std::env::temp_dir().join("fit_cave.bin"), &c).unwrap();
+        // ends in jmp to the getter the replaced call went to, and the replaced bytes are the game's
+        let end = super::FIT_CAVE + c.len();
+        assert_eq!(i32::from_le_bytes(c[c.len() - 4..].try_into().unwrap()) as i64, super::DESIGN_GETTER as i64 - end as i64);
+        let o = crate::options::Options { res: Some((3440, 1440)), ..Default::default() };
+        let p = super::memory_only(&o, None, None);
+        assert!(p.iter().any(|(at, old, new)| *at == super::FIT_HOOK && *old == super::hex("e8497d51ff") && new[0] == 0xe8));
     }
 
     #[test]

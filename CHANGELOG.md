@@ -7,6 +7,7 @@
 - Building the dll with the MinGW toolchain caused Google and Varist (W64/Kryptik.NZP.gen!Eldorado). It is built with the MSVC toolchain now.
 
 ### Fixed
+- On screens wider than 16:9, the "LOAD SAVED GAME?" prompt is no longer stretched horizontally.
 - On-screen prompts (such as a door or TV prompt) are no longer cut off near the edges of the screen with `disable_fsr = true`.
 - On 4:3, the controller labels on Settings > Control Scheme no longer overlap the list, and the first tile on the pause menu's Progress tab is no longer cut off.
 
