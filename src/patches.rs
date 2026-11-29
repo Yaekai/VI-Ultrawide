@@ -84,8 +84,8 @@ fn fov_cave(scale: f64, orig: &[u8]) -> Vec<u8> {
 /// by one init (0x13cba40 returning to GENERIC_INIT_RET), and which screen it shows is only known later. So: the
 /// pause sidebar is the first one built and stays alive under its submenus. A generic movie built while the
 /// remembered root is alive and is the sidebar (wrapper +0x70/+0x74 = SIDEBAR_ID by then) is a submenu (Settings,
-/// Help, Photo Studio, Load): it is marked and each full-screen viewport for it gets a canvas of w*s x 2160 drawn
-/// back at Viewport.Scale s = 2160/h. Any other generic movie (the sidebar, layers built at boot) becomes the root.
+/// Help, Photo Studio, Load): it is marked and each full-screen viewport for it gets a canvas of (w*s, h*s) drawn
+/// back at Viewport.Scale s = ui_scale. Any other generic movie (the sidebar, layers built at boot) becomes the root.
 /// MENU_STATE: root wrapper, root movie, marked wrapper, marked movie.
 const SETVP: usize = 0x13CBCA0;
 const SETVP_CALLER: usize = 0x13CBB37;
@@ -97,8 +97,8 @@ const SIDEBAR_ID: (u32, u32) = (0x10, 0x7b);
 static MENU_STATE: [std::sync::atomic::AtomicUsize; 4] = [const { std::sync::atomic::AtomicUsize::new(0) }; 4];
 
 fn menu_cave(w: u32, h: u32, state: usize) -> Vec<u8> {
-    let s = 2160.0 / h as f64;
-    let (cw, ch) = ((w as f64 * s).round() as u32, 2160u32);
+    let s = ui_scale(w, h);
+    let (cw, ch) = ((w as f64 * s).round() as u32, (h as f64 * s).round() as u32);
     let mut c = Vec::new();
     let mut fix: Vec<(usize, &str)> = vec![]; // rel32 slots to patch once the labels are known
     let mut jcc = |c: &mut Vec<u8>, op: &str, to: &'static str| { c.extend(hex(op)); c.extend([0; 4]); fix.push((c.len() - 4, to)); };
@@ -280,7 +280,7 @@ fn resolution((rx, ry): (u32, u32), (uw, uh): (u32, u32), pool_px: Option<u64>, 
 /// the HUD stubs (None = no HUD scaling).
 fn memory_only(o: &Options, hud_at: Option<usize>, pages_at: Option<usize>) -> Vec<Patch> {
     let Some((rx, ry)) = o.res else { return vec![] };
-    let menu = ry < 2160;
+    let menu = ui_scale(rx, ry) > 1.001;
     let mut p = vec![];
     if let Some(at) = pages_at {
         // Page pool, 64 KB pages (+0x1d488b1 `mov esi, 0x2c60`: 710 MB Series X), checked at +0x2473e83 (int3 when the
@@ -340,12 +340,18 @@ pub const PAGES_MEM: usize = 0x100000;
 // Every instruction that loads UI_SIZE (+0 or +4) through a rip-relative operand, with its bytes.
 const HUD_SITES: [(usize, &str); 66] = [(0x323910E, "4c8d350fe80906"), (0x323911C, "4c8d2505e80906"), (0x5B6D756, "488d15cba17603"), (0x5B6D7BF, "488d0d5ea17603"),(0x1204CA, "c5fa2a0552741b09"), (0x1204E1, "c5f22a0d3f741b09"), (0x20B464, "c5f96e05bcc40c09"), (0x20B46C, "c4e3792205aec40c0901"), (0x73C7C0, "c5fa2a055cb1b908"), (0x73C7C8, "c5f22a0d58b1b908"), (0x961776, "8b05ac619708"), (0x96177C, "448b0da1619708"), (0xCAB820, "8b05fec06208"), (0xCAB828, "8b05fac06208"), (0x156B7A7, "c5fa2a0575c1d607"), (0x156B7D7, "c5f22a0d49c1d607"), (0x17C0BFA, "3b05246db107"), (0x17C0C08, "3b051a6db107"), (0x1833FE3, "c5f22a0d3d39aa07"), (0x1833FED, "c5fa2a052f39aa07"), (0x1A4B883, "c5f96e0599c08807"), (0x1A4B88F, "c4e37922058fc0880701"), (0x1EDB02D, "8b0df5c83f07"), (0x1EDB046, "8b05d8c83f07"), (0x1EDC2B4, "448b0d6db63f07"), (0x1EDC2BB, "448b0562b63f07"), (0x1FB4E38, "8b35e62a3207"), (0x1FB4E3E, "8b2de42a3207"), (0x23402DD, "c5f96e053f76f906"), (0x23402F3, "c4e37922352b76f90601"), (0x25D3945, "8b05dd3fd006"), (0x25D394B, "448b0dd23fd006"), (0x25EFAD0, "8b054e7ece06"), (0x25EFAE0, "8b05427ece06"), (0x2627EEF, "8b052ffaca06"), (0x2627EF5, "8b0d2dfaca06"), (0x27F6BC7, "8b35570dae06"), (0x27F6BCD, "8b3d550dae06"), (0x28C0794, "c5f22a058871a106"), (0x28C07B1, "c5f22a0d6f71a106"), (0x28EDCBB, "c5f96e05619c9e06"), (0x28EDD00, "c4e37922051e9c9e0601"), (0x28FDE4A, "8b1dd89a9d06"), (0x28FDE50, "8b2dce9a9d06"), (0x32BCF46, "c5fa2a05d6a90106"), (0x32BCF56, "c5f22a0dcaa90106"), (0x32BE26D, "c5f22a05af960106"), (0x32BE275, "c5f22a0dab960106"), (0x3A00051, "c5f96e05cb788d05"), (0x3A00086, "c4e379220598788d0501"), (0x3C2DD60, "c5fa2a05bc9b6a05"), (0x3C2DD68, "c5f22a0db89b6a05"), (0x4F21F00, "8b05225a3b04"), (0x4F21F10, "8b050e5a3b04"), (0x5B67ADC, "448b0d45fe7603"), (0x5B67AE3, "448b053afe7603"), (0x5B67BBA, "448b0d67fd7603"), (0x5B67BC1, "448b055cfd7603"), (0x5B6D9CA, "c5fa2a35529f7603"), (0x5B6D9D2, "c5fa2a3d4e9f7603"), (0x5BC2A2C, "8b1df24e7103"), (0x5BC2A32, "8b2df04e7103"), (0x5BFA640, "8b05ded26d03"), (0x5BFA648, "448b05d9d26d03"), (0x5EFBD20, "8b05febb3d03"), (0x5EFBD28, "8b05fabb3d03")];
 
+/// The menus and HUD are designed for 3840x2160: the factor that lays them out for a screen at least that big in both
+/// directions. Below 16:9 the width decides (by height alone, 4:3 got 2880 wide and menu columns overlapped).
+fn ui_scale(w: u32, h: u32) -> f64 {
+    (2160.0 / h as f64).max(3840.0 / w as f64).max(1.0)
+}
+
 /// K = UI size multiplier (UI drawn 1/K the size); None = leave the UI alone.
 fn hud_k(o: &Options) -> Option<f64> {
     let (rx, ry) = o.res?;
-    // 4K proportions (the UI laid out for a 2160-tall screen), then hud_scale on top: 0.8 = 20% smaller. The UI target
+    // 4K proportions (ui_scale), then hud_scale on top: 0.8 = 20% smaller. The UI target
     // can't be wider or taller than 16384 (the largest 2D texture), so very wide screens get a slightly larger UI.
-    let k = ((2160.0 / ry as f64).max(1.0) / o.hud_scale.unwrap_or(1.0)).min(16384.0 / rx.max(ry) as f64);
+    let k = (ui_scale(rx, ry) / o.hud_scale.unwrap_or(1.0)).min(16384.0 / rx.max(ry) as f64);
     ((k - 1.0).abs() > 1e-3).then_some(k)
 }
 
@@ -797,6 +803,8 @@ mod tests {
         assert!(super::pool_px(&o((3440, 1440), None, true)).is_some(), "native render");
         assert!(super::pool_px(&o((7680, 4320), None, false)).is_some());
         assert_eq!(super::hud_k(&o((7680, 1080), Some(0.8), false)), Some(16384.0 / 7680.0), "UI target capped at 16384 wide");
+        assert_eq!(super::hud_k(&o((3440, 1440), None, false)), Some(1.5));
+        assert_eq!(super::hud_k(&o((1440, 1080), None, false)), Some(3840.0 / 1440.0), "4:3: 3840 wide, not 2160 high");
     }
 
     #[test]
